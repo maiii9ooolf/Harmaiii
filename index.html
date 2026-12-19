@@ -1,0 +1,1173 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Harlife - การผจญภัยของแก๊งบีเกิ้ล</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+        html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: 'Prompt', sans-serif; background: #87ceeb; }
+        #game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+        .glass {
+            background: rgba(15, 23, 42, 0.55);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+        }
+        .glass-light {
+            background: rgba(255, 255, 255, 0.16);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.35);
+        }
+        .btn-glow {
+            background: linear-gradient(135deg, #f59e0b, #ea580c);
+            box-shadow: 0 6px 24px rgba(234, 88, 12, 0.5);
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        .btn-glow:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 10px 30px rgba(234, 88, 12, 0.65); }
+        .btn-glow:active { transform: translateY(1px) scale(0.97); }
+        #joystick-zone {
+            width: 120px; height: 120px; border-radius: 50%;
+            background: rgba(255, 255, 255, 0.18);
+            border: 2px solid rgba(255, 255, 255, 0.4);
+            position: relative;
+        }
+        #joystick-knob {
+            width: 48px; height: 48px; border-radius: 50%;
+            background: rgba(255, 255, 255, 0.85);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+            position: absolute; top: 34px; left: 34px;
+            pointer-events: none;
+        }
+        @keyframes pulseSoft {
+            0%, 100% { transform: translateX(-50%) scale(1); }
+            50% { transform: translateX(-50%) scale(1.05); }
+        }
+        .prompt-pulse { animation: pulseSoft 1.8s infinite ease-in-out; }
+    </style>
+</head>
+<body>
+    <!-- 3D WebGL Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Fallback Error Message (hidden unless Three.js fails to load) -->
+    <div id="error-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/95 p-6 text-center text-white">
+        <div class="glass max-w-md rounded-3xl p-8">
+            <div class="text-5xl mb-3">🐾</div>
+            <h2 class="text-2xl font-bold mb-2">ไม่สามารถโหลดกราฟิก 3D ได้</h2>
+            <p class="text-slate-300 text-sm mb-4" id="error-text">กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองรีเฟรชหน้าใหม่อีกครั้ง</p>
+            <button onclick="location.reload()" class="btn-glow text-white font-semibold px-6 py-2.5 rounded-full cursor-pointer">ลองอีกครั้ง</button>
+        </div>
+    </div>
+
+    <!-- In-Game HUD -->
+    <div id="hud" class="hidden fixed inset-0 z-20 pointer-events-none">
+        <!-- Top Left: Zone & Pack Status -->
+        <div class="absolute top-4 left-4 flex flex-col gap-2 max-w-[62vw]">
+            <div class="glass rounded-2xl px-4 py-2.5 text-white flex items-center gap-3">
+                <span id="zone-icon" class="text-2xl">🏡</span>
+                <div>
+                    <div class="text-[11px] uppercase tracking-wider text-amber-300 font-semibold leading-none">พื้นที่ปัจจุบัน</div>
+                    <div id="zone-name" class="text-base sm:text-lg font-bold leading-tight">หมู่บ้านจัดสรร</div>
+                </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <div class="glass rounded-xl px-3 py-1.5 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5">
+                    <span>🧸</span> ของเล่น: <span id="toy-count" class="text-amber-300">0</span>/5
+                </div>
+                <div class="glass rounded-xl px-3 py-1.5 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5">
+                    <span>🐶</span> ฝูง: <span id="dog-count" class="text-emerald-300">1</span>/4
+                </div>
+            </div>
+            <div id="pack-list" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
+        <!-- Top Right: Controls & Minimap -->
+        <div class="absolute top-4 right-4 flex flex-col items-end gap-2">
+            <div class="flex items-center gap-2 pointer-events-auto">
+                <button id="btn-cam" class="glass rounded-xl p-2.5 text-sm text-white hover:bg-white/25 active:scale-95 transition cursor-pointer" title="สลับมุมกล้อง">🎥</button>
+                <button id="btn-bgm" class="glass rounded-xl p-2.5 text-sm text-white hover:bg-white/25 active:scale-95 transition cursor-pointer" title="เปิด/ปิดเพลงพื้นหลัง">🎵</button>
+                <button id="btn-sound" class="glass rounded-xl p-2.5 text-sm text-white hover:bg-white/25 active:scale-95 transition cursor-pointer" title="เปิด/ปิดเสียงเอฟเฟกต์">🔊</button>
+            </div>
+            <div class="glass rounded-2xl p-1.5">
+                <canvas id="minimap" width="132" height="132" class="rounded-xl block"></canvas>
+            </div>
+        </div>
+
+        <!-- Notification Banner -->
+        <div id="toast" class="opacity-0 transition-opacity duration-300 fixed top-20 left-1/2 -translate-x-1/2 glass rounded-full px-5 py-2 text-white text-sm font-semibold whitespace-nowrap z-30"></div>
+
+        <!-- Context Action Prompt -->
+        <button id="context-prompt" class="hidden pointer-events-auto fixed bottom-36 left-1/2 -translate-x-1/2 btn-glow text-white font-bold px-6 py-2.5 rounded-full text-sm sm:text-base prompt-pulse cursor-pointer z-30">
+            กด E เพื่อโต้ตอบ
+        </button>
+
+        <!-- Desktop Controls Hint -->
+        <div class="hidden md:flex fixed bottom-4 left-1/2 -translate-x-1/2 glass rounded-full px-4 py-1.5 text-white/90 text-xs gap-3 items-center">
+            <span><b>WASD / ลูกศร</b> เดิน</span>
+            <span><b>Shift</b> วิ่ง</span>
+            <span><b>Space</b> กระโดด</span>
+            <span><b>B</b> เห่าหาของเล่น</span>
+            <span><b>ลากเมาส์</b> หมุนกล้อง</span>
+        </div>
+
+        <!-- Mobile Controls -->
+        <div class="md:hidden fixed bottom-5 left-5 pointer-events-auto">
+            <div id="joystick-zone">
+                <div id="joystick-knob"></div>
+            </div>
+        </div>
+        <div class="md:hidden fixed bottom-5 right-5 flex flex-col gap-2.5 pointer-events-auto">
+            <div class="flex gap-2.5 justify-end">
+                <button id="btn-bark-m" class="glass rounded-full w-14 h-14 text-2xl text-white active:scale-90 transition flex items-center justify-center">📣</button>
+                <button id="btn-run-m" class="glass rounded-full w-14 h-14 text-sm font-bold text-white active:scale-90 transition flex items-center justify-center">วิ่ง</button>
+            </div>
+            <div class="flex justify-end">
+                <button id="btn-jump-m" class="btn-glow rounded-full w-16 h-16 text-sm font-bold text-white active:scale-90 transition flex items-center justify-center">กระโดด</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Semi-Transparent Start Overlay (3D world is brightly visible behind it) -->
+    <div id="start-overlay" class="fixed inset-0 z-30 flex flex-col items-center justify-between py-10 px-4 bg-gradient-to-b from-slate-900/20 via-transparent to-slate-900/45 pointer-events-auto">
+        <div class="text-center mt-4 drop-shadow-lg">
+            <div class="inline-block glass-light text-white text-xs font-semibold px-4 py-1 rounded-full mb-3 tracking-wide">
+                🐾 3D Open World Adventure
+            </div>
+            <h1 class="text-5xl sm:text-7xl font-bold text-white tracking-tight" style="text-shadow: 0 4px 20px rgba(0,0,0,0.45);">
+                Harlife
+            </h1>
+            <p class="text-white/95 text-base sm:text-lg font-medium mt-1" style="text-shadow: 0 2px 10px rgba(0,0,0,0.5);">
+                การผจญภัยของแก๊งบีเกิ้ลตามหาของเล่น 5 ชิ้นทั่วโลกกว้าง
+            </p>
+        </div>
+
+        <div class="flex flex-col items-center gap-4 mb-4">
+            <button id="btn-start" class="btn-glow text-white text-xl font-bold px-12 py-4 rounded-full cursor-pointer">
+                เริ่มผจญภัย 🐾
+            </button>
+            <div class="glass rounded-2xl px-5 py-2.5 text-white/90 text-xs sm:text-sm text-center max-w-md">
+                ออกเดินทางจากหมู่บ้านกับ <b>Harmon</b> ตามหาเพื่อน <b>Harper, Harvard, Harleigh</b> และเก็บของเล่นให้ครบ 5 ชิ้น แล้วกลับมานอนที่นอนด้วยกัน
+            </div>
+        </div>
+    </div>
+
+    <!-- Victory / Ending Overlay -->
+    <div id="end-overlay" class="hidden fixed inset-0 z-40 flex items-center justify-center p-6 bg-slate-950/35 pointer-events-auto">
+        <div class="glass max-w-md w-full rounded-3xl p-8 text-center text-white">
+            <div class="text-6xl mb-3">🌙💤</div>
+            <h2 class="text-3xl font-bold text-amber-300 mb-2">ฝันดีนะแก๊งบีเกิ้ล!</h2>
+            <p class="text-white/90 text-sm sm:text-base mb-5">
+                Harmon, Harper, Harvard และ Harleigh เก็บของเล่นครบทั้ง 5 ชิ้น และกลับมานอนหลับอบอุ่นด้วยกันที่บ้านแล้ว
+            </p>
+            <div class="glass-light rounded-2xl p-4 mb-6 flex justify-around text-sm">
+                <div>
+                    <div class="text-white/70 text-xs">เวลาที่ใช้</div>
+                    <div id="end-time" class="font-bold text-lg text-amber-300">0:00</div>
+                </div>
+                <div>
+                    <div class="text-white/70 text-xs">ของเล่น</div>
+                    <div class="font-bold text-lg text-emerald-300">5 / 5</div>
+                </div>
+                <div>
+                    <div class="text-white/70 text-xs">สมาชิกฝูง</div>
+                    <div class="font-bold text-lg text-sky-300">4 / 4</div>
+                </div>
+            </div>
+            <button onclick="location.reload()" class="btn-glow text-white font-bold px-8 py-3 rounded-full cursor-pointer">
+                เล่นอีกครั้ง 🐾
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // 1. SAFE WEB AUDIO MANAGER (Never throws or blocks rendering)
+        // ============================================================
+        class SoundManager {
+            constructor() {
+                this.ctx = null;
+                this.sfxEnabled = true;
+                this.bgmEnabled = true;
+                this.bgmTimer = null;
+                this.bgmStep = 0;
+                this.bgmGain = null;
+                this.initialized = false;
+            }
+            init() {
+                try {
+                    if (!this.ctx) {
+                        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                        if (!AudioCtx) return;
+                        this.ctx = new AudioCtx();
+                        this.bgmGain = this.ctx.createGain();
+                        this.bgmGain.gain.value = this.bgmEnabled ? 0.1 : 0.0;
+                        this.bgmGain.connect(this.ctx.destination);
+                    }
+                    if (this.ctx.state === 'suspended') {
+                        this.ctx.resume().catch(() => {});
+                    }
+                    this.initialized = true;
+                } catch (err) {
+                    // Safely ignore any audio initialization errors
+                }
+            }
+            toggleSFX() {
+                this.sfxEnabled = !this.sfxEnabled;
+                return this.sfxEnabled;
+            }
+            toggleBGM() {
+                this.bgmEnabled = !this.bgmEnabled;
+                try {
+                    if (this.bgmGain && this.ctx) {
+                        this.bgmGain.gain.setTargetAtTime(this.bgmEnabled ? 0.1 : 0.0, this.ctx.currentTime, 0.08);
+                    }
+                    if (this.bgmEnabled && !this.bgmTimer && this.ctx) {
+                        this.startBGM();
+                    }
+                } catch (err) {}
+                return this.bgmEnabled;
+            }
+            startBGM() {
+                try {
+                    if (!this.ctx || this.bgmTimer) return;
+                    const melody = [
+                        523.25, 0, 659.25, 783.99, 659.25, 0, 523.25, 0,
+                        587.33, 0, 783.99, 880.00, 783.99, 659.25, 587.33, 0,
+                        659.25, 0, 783.99, 1046.50, 987.77, 0, 880.00, 783.99,
+                        659.25, 587.33, 523.25, 0, 659.25, 0, 523.25, 0
+                    ];
+                    const bass = [
+                        130.81, 0, 0, 0, 196.00, 0, 0, 0,
+                        146.83, 0, 0, 0, 196.00, 0, 0, 0,
+                        164.81, 0, 0, 0, 130.81, 0, 0, 0,
+                        174.61, 0, 196.00, 0, 130.81, 0, 0, 0
+                    ];
+                    this.bgmTimer = setInterval(() => {
+                        try {
+                            if (!this.ctx || !this.bgmEnabled || this.ctx.state !== 'running') return;
+                            const t = this.ctx.currentTime;
+                            const mFreq = melody[this.bgmStep % melody.length];
+                            const bFreq = bass[this.bgmStep % bass.length];
+                            if (mFreq > 0) {
+                                const osc = this.ctx.createOscillator();
+                                const g = this.ctx.createGain();
+                                osc.type = 'triangle';
+                                osc.frequency.setValueAtTime(mFreq, t);
+                                g.gain.setValueAtTime(0.001, t);
+                                g.gain.linearRampToValueAtTime(0.28, t + 0.02);
+                                g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+                                osc.connect(g);
+                                g.connect(this.bgmGain);
+                                osc.start(t);
+                                osc.stop(t + 0.22);
+                            }
+                            if (bFreq > 0) {
+                                const oscB = this.ctx.createOscillator();
+                                const gB = this.ctx.createGain();
+                                oscB.type = 'sine';
+                                oscB.frequency.setValueAtTime(bFreq, t);
+                                gB.gain.setValueAtTime(0.001, t);
+                                gB.gain.linearRampToValueAtTime(0.3, t + 0.03);
+                                gB.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+                                oscB.connect(gB);
+                                gB.connect(this.bgmGain);
+                                oscB.start(t);
+                                oscB.stop(t + 0.38);
+                            }
+                            this.bgmStep++;
+                        } catch (e) {}
+                    }, 225);
+                } catch (err) {}
+            }
+            stopBGM() {
+                if (this.bgmTimer) {
+                    clearInterval(this.bgmTimer);
+                    this.bgmTimer = null;
+                }
+            }
+            playTone(freq, endFreq, dur, type = 'sine', vol = 0.12, delay = 0) {
+                try {
+                    if (!this.sfxEnabled || !this.ctx || this.ctx.state !== 'running') return;
+                    const t = this.ctx.currentTime + delay;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, t);
+                    if (endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + dur);
+                    gain.gain.setValueAtTime(0.001, t);
+                    gain.gain.linearRampToValueAtTime(vol, t + Math.min(0.02, dur * 0.2));
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(t);
+                    osc.stop(t + dur + 0.02);
+                } catch (err) {}
+            }
+            playBark() {
+                this.playTone(460, 220, 0.12, 'triangle', 0.16, 0);
+                this.playTone(540, 250, 0.12, 'triangle', 0.14, 0.14);
+            }
+            playStep(isRunning, zoneId) {
+                let base = 105;
+                let wave = 'sine';
+                if (zoneId === 'city') { base = 160; wave = 'triangle'; }
+                else if (zoneId === 'cave') { base = 195; wave = 'triangle'; }
+                else if (zoneId === 'lake') { base = 85; wave = 'sine'; }
+                else if (zoneId === 'forest') { base = 95; wave = 'sine'; }
+                const boost = isRunning ? 1.25 : 1.0;
+                this.playTone((base + Math.random() * 25) * boost, 38, isRunning ? 0.05 : 0.07, wave, isRunning ? 0.1 : 0.055);
+            }
+            playJump() { this.playTone(220, 520, 0.16, 'sine', 0.13); }
+            playLand() { this.playTone(125, 42, 0.1, 'sine', 0.12); }
+            playToyCollect() {
+                [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => this.playTone(n, n, 0.22, 'triangle', 0.15, i * 0.08));
+            }
+            playFriendJoin() {
+                [392, 523.25, 659.25, 783.99, 1046.5].forEach((n, i) => this.playTone(n, n, 0.28, 'sine', 0.14, i * 0.09));
+            }
+            playSleep() {
+                [261.63, 329.63, 392.00, 493.88, 523.25].forEach((n, i) => this.playTone(n, n * 0.99, 1.4, 'sine', 0.1, i * 0.25));
+            }
+        }
+
+        const sfx = new SoundManager();
+
+        // Check Three.js availability before initializing
+        if (typeof THREE === 'undefined') {
+            document.getElementById('error-overlay').classList.remove('hidden');
+            throw new Error('Three.js failed to load.');
+        }
+
+        // ============================================================
+        // 2. WORLD ZONES CONFIGURATION
+        // ============================================================
+        const ZONES = [
+            { id: 'village', name: 'หมู่บ้านจัดสรร', icon: '🏡', cx: 0, cz: 0, r: 42, ground: 0x6ec15e, fog: 0xb7e4f9 },
+            { id: 'city', name: 'เมืองใหญ่', icon: '🏙️', cx: 88, cz: 0, r: 40, ground: 0x5c6470, fog: 0xcbd5e1 },
+            { id: 'forest', name: 'ป่ารกทึบ', icon: '🌲', cx: -88, cz: 0, r: 42, ground: 0x3f7a38, fog: 0x8fb59a },
+            { id: 'lake', name: 'ทะเลสาบ', icon: '🌊', cx: 0, cz: -88, r: 42, ground: 0xd8c796, fog: 0xbae6fd },
+            { id: 'cave', name: 'ถ้ำคริสตัล', icon: '💎', cx: 0, cz: 88, r: 38, ground: 0x4b4e63, fog: 0x312e81 }
+        ];
+
+        // ============================================================
+        // 3. THREE.JS SCENE, CAMERA, RENDERER & LIGHTING
+        // ============================================================
+        const canvas = document.getElementById('game-canvas');
+        let renderer;
+        try {
+            renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        } catch (err) {
+            document.getElementById('error-overlay').classList.remove('hidden');
+            document.getElementById('error-text').textContent = 'เบราว์เซอร์ของคุณไม่รองรับ WebGL';
+            throw err;
+        }
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.outputEncoding = THREE.sRGBEncoding;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87ceeb);
+        scene.fog = new THREE.FogExp2(0xb7e4f9, 0.0055);
+
+        const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 450);
+
+        // Bright sunny cinematic lighting
+        const hemiLight = new THREE.HemisphereLight(0xdff5ff, 0x5c8a4d, 0.85);
+        scene.add(hemiLight);
+
+        const sunLight = new THREE.DirectionalLight(0xfff4d6, 1.35);
+        sunLight.position.set(60, 95, 50);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.near = 10;
+        sunLight.shadow.camera.far = 260;
+        const d = 110;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        sunLight.shadow.bias = -0.0005;
+        scene.add(sunLight);
+
+        // Base world ground plane
+        const baseGround = new THREE.Mesh(
+            new THREE.PlaneGeometry(520, 520),
+            new THREE.MeshStandardMaterial({ color: 0x62b053, roughness: 0.92 })
+        );
+        baseGround.rotation.x = -Math.PI / 2;
+        baseGround.position.y = -0.05;
+        baseGround.receiveShadow = true;
+        scene.add(baseGround);
+
+        // Zone discs & connecting stone paths
+        ZONES.forEach(z => {
+            const disc = new THREE.Mesh(
+                new THREE.CircleGeometry(z.r, 40),
+                new THREE.MeshStandardMaterial({ color: z.ground, roughness: 0.88 })
+            );
+            disc.rotation.x = -Math.PI / 2;
+            disc.position.set(z.cx, 0.0, z.cz);
+            disc.receiveShadow = true;
+            scene.add(disc);
+        });
+
+        function addPath(x1, z1, x2, z2, color = 0xd6c7a1) {
+            const dx = x2 - x1, dz = z2 - z1;
+            const len = Math.hypot(dx, dz);
+            const path = new THREE.Mesh(
+                new THREE.PlaneGeometry(6.5, len),
+                new THREE.MeshStandardMaterial({ color, roughness: 0.95 })
+            );
+            path.rotation.x = -Math.PI / 2;
+            path.rotation.z = -Math.atan2(dx, dz);
+            path.position.set((x1 + x2) / 2, 0.02, (z1 + z2) / 2);
+            path.receiveShadow = true;
+            scene.add(path);
+        }
+        addPath(0, 0, 88, 0, 0x94a3b8);
+        addPath(0, 0, -88, 0, 0xb89c72);
+        addPath(0, 0, 0, -88, 0xe2d4a8);
+        addPath(0, 0, 0, 88, 0x7c7f91);
+
+        // ============================================================
+        // 4. NAME TAG SPRITE HELPER
+        // ============================================================
+        function createLabelSprite(text, bgColor = 'rgba(15,23,42,0.75)', textColor = '#ffffff') {
+            const c = document.createElement('canvas');
+            c.width = 256;
+            c.height = 64;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = bgColor;
+            ctx.beginPath();
+            ctx.roundRect(16, 10, 224, 44, 22);
+            ctx.fill();
+            ctx.font = 'bold 26px Prompt, sans-serif';
+            ctx.fillStyle = textColor;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 128, 33);
+            const tex = new THREE.CanvasTexture(c);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+            sprite.scale.set(2.4, 0.6, 1);
+            return sprite;
+        }
+
+        // ============================================================
+        // 5. BEAGLE 3D CHARACTER BUILDER
+        // ============================================================
+        function createBeagle(name, collarColor = 0xe11d48, furTint = 0xc68642) {
+            const group = new THREE.Group();
+            const matWhite = new THREE.MeshStandardMaterial({ color: 0xfefefe, roughness: 0.7 });
+            const matTan = new THREE.MeshStandardMaterial({ color: furTint, roughness: 0.75 });
+            const matBlack = new THREE.MeshStandardMaterial({ color: 0x262626, roughness: 0.7 });
+            const matCollar = new THREE.MeshStandardMaterial({ color: collarColor, roughness: 0.4 });
+
+            // Body
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.78, 1.55), matWhite);
+            body.position.set(0, 0.85, 0);
+            body.castShadow = true;
+            group.add(body);
+
+            // Saddle patch
+            const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.42, 0.95), matBlack);
+            saddle.position.set(0, 1.07, -0.1);
+            group.add(saddle);
+
+            // Neck & Collar
+            const collar = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.16, 0.66), matCollar);
+            collar.position.set(0, 1.18, 0.62);
+            group.add(collar);
+
+            // Head group
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 1.48, 0.78);
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.68, 0.78), matTan);
+            head.castShadow = true;
+            headGroup.add(head);
+
+            // Snout
+            const snout = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.42), matWhite);
+            snout.position.set(0, -0.12, 0.46);
+            headGroup.add(snout);
+
+            // Nose
+            const nose = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.12), matBlack);
+            nose.position.set(0, -0.02, 0.68);
+            headGroup.add(nose);
+
+            // Eyes
+            const eyeGeo = new THREE.BoxGeometry(0.11, 0.11, 0.08);
+            const eyeL = new THREE.Mesh(eyeGeo, matBlack);
+            eyeL.position.set(0.21, 0.1, 0.4);
+            const eyeR = new THREE.Mesh(eyeGeo, matBlack);
+            eyeR.position.set(-0.21, 0.1, 0.4);
+            headGroup.add(eyeL, eyeR);
+
+            // Floppy ears
+            const earGeo = new THREE.BoxGeometry(0.16, 0.62, 0.38);
+            const earL = new THREE.Mesh(earGeo, matBlack);
+            earL.position.set(0.46, -0.08, -0.04);
+            earL.rotation.z = -0.22;
+            const earR = new THREE.Mesh(earGeo, matBlack);
+            earR.position.set(-0.46, -0.08, -0.04);
+            earR.rotation.z = 0.22;
+            headGroup.add(earL, earR);
+            group.add(headGroup);
+
+            // Legs
+            const legGeo = new THREE.BoxGeometry(0.26, 0.56, 0.26);
+            const legOffsets = [
+                [0.32, 0.28, 0.5], [-0.32, 0.28, 0.5],
+                [0.32, 0.28, -0.5], [-0.32, 0.28, -0.5]
+            ];
+            const legs = legOffsets.map(([x, y, z]) => {
+                const l = new THREE.Mesh(legGeo, matWhite);
+                l.position.set(x, y, z);
+                l.castShadow = true;
+                group.add(l);
+                return l;
+            });
+
+            // Tail with white tip
+            const tailPivot = new THREE.Group();
+            tailPivot.position.set(0, 1.15, -0.78);
+            const tail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.58, 0.16), matTan);
+            tail.position.set(0, 0.25, -0.1);
+            tail.rotation.x = -0.4;
+            const tailTip = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.18, 0.17), matWhite);
+            tailTip.position.set(0, 0.52, -0.2);
+            tailPivot.add(tail, tailTip);
+            group.add(tailPivot);
+
+            // Name tag
+            const label = createLabelSprite(name);
+            label.position.set(0, 2.45, 0);
+            group.add(label);
+
+            return { name, group, headGroup, legs, tailPivot, earL, earR, label, collarColor };
+        }
+
+        // ============================================================
+        // 6. ENVIRONMENT PROPS FOR ALL 5 ZONES
+        // ============================================================
+        // Zone 1: Suburban Village & Harmon's Cozy Dog Bed
+        function buildHouse(x, z, wallColor, roofColor, rotY = 0) {
+            const g = new THREE.Group();
+            g.position.set(x, 0, z);
+            g.rotation.y = rotY;
+            const walls = new THREE.Mesh(new THREE.BoxGeometry(8, 5, 7), new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.8 }));
+            walls.position.y = 2.5;
+            walls.castShadow = true;
+            walls.receiveShadow = true;
+            g.add(walls);
+
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(6.6, 3.6, 4), new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.75 }));
+            roof.position.y = 6.7;
+            roof.rotation.y = Math.PI / 4;
+            roof.castShadow = true;
+            g.add(roof);
+
+            const door = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.4, 0.2), new THREE.MeshStandardMaterial({ color: 0x7c4a21 }));
+            door.position.set(0, 1.2, 3.55);
+            g.add(door);
+
+            const winMat = new THREE.MeshStandardMaterial({ color: 0xbae6fd, emissive: 0x38bdf8, emissiveIntensity: 0.25 });
+            const w1 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.2, 0.2), winMat);
+            w1.position.set(-2.3, 2.7, 3.55);
+            const w2 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.2, 0.2), winMat);
+            w2.position.set(2.3, 2.7, 3.55);
+            g.add(w1, w2);
+            scene.add(g);
+        }
+        buildHouse(-16, -14, 0xfef3c7, 0xdc2626, 0.4);
+        buildHouse(18, -16, 0xe0f2fe, 0x2563eb, -0.5);
+        buildHouse(-18, 16, 0xfce7f3, 0xdb2777, 1.2);
+        buildHouse(18, 16, 0xdcfce7, 0xd97706, -1.3);
+
+        // Harmon's cozy dog bed at Village center-left
+        const bedPos = new THREE.Vector3(-6, 0, 4);
+        const dogBed = new THREE.Group();
+        dogBed.position.copy(bedPos);
+        const bedRim = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.52, 12, 32), new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.9 }));
+        bedRim.rotation.x = Math.PI / 2;
+        bedRim.position.y = 0.45;
+        bedRim.castShadow = true;
+        dogBed.add(bedRim);
+        const bedPad = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.7, 0.45, 32), new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.95 }));
+        bedPad.position.y = 0.23;
+        bedPad.receiveShadow = true;
+        dogBed.add(bedPad);
+        const bedLabel = createLabelSprite('ที่นอน Harmon 💤', 'rgba(234,88,12,0.85)');
+        bedLabel.position.set(0, 2.6, 0);
+        dogBed.add(bedLabel);
+        scene.add(dogBed);
+
+        // Trees helper
+        function buildTree(x, z, scale = 1, color = 0x2f855a) {
+            const g = new THREE.Group();
+            g.position.set(x, 0, z);
+            g.scale.setScalar(scale);
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 2.8, 8), new THREE.MeshStandardMaterial({ color: 0x6b4226 }));
+            trunk.position.y = 1.4;
+            trunk.castShadow = true;
+            g.add(trunk);
+            const leaf1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, 3.8, 8), new THREE.MeshStandardMaterial({ color, roughness: 0.85 }));
+            leaf1.position.y = 3.8;
+            leaf1.castShadow = true;
+            const leaf2 = new THREE.Mesh(new THREE.ConeGeometry(1.5, 3.0, 8), new THREE.MeshStandardMaterial({ color, roughness: 0.85 }));
+            leaf2.position.y = 5.4;
+            leaf2.castShadow = true;
+            g.add(leaf1, leaf2);
+            scene.add(g);
+        }
+
+        // Village trees
+        for (let i = 0; i < 14; i++) {
+            const a = (i / 14) * Math.PI * 2;
+            const r = 28 + (i % 3) * 4;
+            if (Math.abs(Math.cos(a)) < 0.22 || Math.abs(Math.sin(a)) < 0.22) continue;
+            buildTree(Math.cos(a) * r, Math.sin(a) * r, 0.9 + (i % 3) * 0.2, 0x38a169);
+        }
+
+        // Zone 2: Big City skyscrapers
+        const cityColors = [0x475569, 0x64748b, 0x334155, 0x94a3b8, 0x3b82f6];
+        for (let i = 0; i < 16; i++) {
+            const a = (i / 16) * Math.PI * 2;
+            const r = 18 + (i % 3) * 7;
+            const h = 12 + (i % 4) * 7;
+            const w = 5.5 + (i % 2) * 2.5;
+            const b = new THREE.Mesh(
+                new THREE.BoxGeometry(w, h, w),
+                new THREE.MeshStandardMaterial({ color: cityColors[i % cityColors.length], roughness: 0.45, metalness: 0.3 })
+            );
+            b.position.set(88 + Math.cos(a) * r, h / 2, Math.sin(a) * r);
+            b.castShadow = true;
+            b.receiveShadow = true;
+            scene.add(b);
+        }
+
+        // Zone 3: Dense Forest
+        for (let i = 0; i < 34; i++) {
+            const a = (i / 34) * Math.PI * 2 + (i % 5) * 0.2;
+            const r = 10 + ((i * 7) % 28);
+            const tx = -88 + Math.cos(a) * r;
+            const tz = Math.sin(a) * r;
+            if (Math.hypot(tx + 88, tz) < 6) continue;
+            buildTree(tx, tz, 1.0 + (i % 4) * 0.35, i % 2 === 0 ? 0x22543d : 0x2f855a);
+        }
+
+        // Zone 4: Lake
+        const water = new THREE.Mesh(
+            new THREE.CircleGeometry(21, 36),
+            new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.15, metalness: 0.35, transparent: true, opacity: 0.86 })
+        );
+        water.rotation.x = -Math.PI / 2;
+        water.position.set(0, 0.08, -94);
+        scene.add(water);
+        for (let i = 0; i < 12; i++) {
+            const a = (i / 12) * Math.PI * 2;
+            const r = 27 + (i % 2) * 5;
+            buildTree(Math.cos(a) * r, -88 + Math.sin(a) * r, 0.85, 0x48bb78);
+        }
+
+        // Zone 5: Crystal Cave
+        for (let i = 0; i < 18; i++) {
+            const a = (i / 18) * Math.PI * 2;
+            const r = 22 + (i % 2) * 5;
+            const h = 4 + (i % 4) * 2.5;
+            const crystal = new THREE.Mesh(
+                new THREE.OctahedronGeometry(1.4 + (i % 3) * 0.5, 0),
+                new THREE.MeshStandardMaterial({
+                    color: i % 2 === 0 ? 0xa855f7 : 0x38bdf8,
+                    emissive: i % 2 === 0 ? 0x7e22ce : 0x0284c7,
+                    emissiveIntensity: 0.65,
+                    roughness: 0.2,
+                    metalness: 0.4
+                })
+            );
+            crystal.scale.set(1, h / 2.2, 1);
+            crystal.position.set(Math.cos(a) * r, h * 0.6, 88 + Math.sin(a) * r);
+            scene.add(crystal);
+        }
+        const caveLight = new THREE.PointLight(0xa855f7, 2.2, 55);
+        caveLight.position.set(0, 10, 88);
+        scene.add(caveLight);
+
+        // ============================================================
+        // 7. PLAYER, FRIENDS & TOYS
+        // ============================================================
+        const player = createBeagle('Harmon', 0xe11d48, 0xc68642);
+        player.group.position.set(0, 0, 10);
+        scene.add(player.group);
+
+        const friendsData = [
+            { name: 'Harper', collar: 0x2563eb, tint: 0xd49a6a, x: 88, z: -8, joined: false },
+            { name: 'Harvard', collar: 0x16a34a, tint: 0xb07238, x: -88, z: 8, joined: false },
+            { name: 'Harleigh', collar: 0xdb2777, tint: 0xd9a066, x: 14, z: -72, joined: false }
+        ];
+        const friends = friendsData.map(f => {
+            const dog = createBeagle(f.name, f.collar, f.tint);
+            dog.group.position.set(f.x, 0, f.z);
+            scene.add(dog.group);
+            return { ...f, dog };
+        });
+
+        const toysData = [
+            { name: 'ลูกบอลสีทอง', x: 12, z: -4, color: 0xfacc15, collected: false },
+            { name: 'กระดูกยักษ์', x: 96, z: 10, color: 0xffffff, collected: false },
+            { name: 'ตุ๊กตาเป็ด', x: -96, z: -6, color: 0xfbbf24, collected: false },
+            { name: 'ห่วงยางทะเลสาบ', x: -16, z: -78, color: 0xf43f5e, collected: false },
+            { name: 'คริสตัลของเล่น', x: 0, z: 96, color: 0x38bdf8, collected: false }
+        ];
+        const toys = toysData.map(t => {
+            const g = new THREE.Group();
+            g.position.set(t.x, 1.1, t.z);
+            const mesh = new THREE.Mesh(
+                new THREE.IcosahedronGeometry(0.85, 0),
+                new THREE.MeshStandardMaterial({ color: t.color, emissive: t.color, emissiveIntensity: 0.45, roughness: 0.25 })
+            );
+            mesh.castShadow = true;
+            g.add(mesh);
+            const lbl = createLabelSprite('🧸 ' + t.name, 'rgba(15,23,42,0.7)', '#fde047');
+            lbl.position.set(0, 1.6, 0);
+            g.add(lbl);
+            scene.add(g);
+            return { ...t, group: g, mesh };
+        });
+
+        // Bark Sonar Pulse Ring
+        const barkRing = new THREE.Mesh(
+            new THREE.RingGeometry(0.6, 1.2, 32),
+            new THREE.MeshBasicMaterial({ color: 0xfde047, side: THREE.DoubleSide, transparent: true, opacity: 0 })
+        );
+        barkRing.rotation.x = -Math.PI / 2;
+        scene.add(barkRing);
+        let barkTimer = 0;
+
+        // ============================================================
+        // 8. INPUT, CAMERA & UI HELPERS
+        // ============================================================
+        const keys = {};
+        let joyX = 0, joyY = 0;
+        let mobileRun = false;
+        let camYaw = 0, camPitch = 0.38, camMode = 0;
+        let isDragging = false, lastX = 0, lastY = 0;
+        let velY = 0, isGrounded = true, stepTimer = 0;
+        let gameStarted = false, gameEnded = false, startTime = 0;
+        let currentZoneId = 'village';
+        let collectedCount = 0;
+        let joinedList = ['Harmon'];
+
+        function updatePackUI() {
+            const list = document.getElementById('pack-list');
+            list.innerHTML = joinedList.map(n =>
+                `<span class="glass rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-white">${n}</span>`
+            ).join('');
+            document.getElementById('dog-count').textContent = joinedList.length;
+        }
+        updatePackUI();
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const el = document.getElementById('toast');
+            el.textContent = msg;
+            el.style.opacity = '1';
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 2800);
+        }
+
+        function triggerBark() {
+            sfx.init();
+            sfx.playBark();
+            barkTimer = 1.0;
+            barkRing.position.set(player.group.position.x, 0.25, player.group.position.z);
+            // Point player/toast toward nearest uncollected toy
+            let nearest = null, bestD = Infinity;
+            toys.forEach(t => {
+                if (!t.collected) {
+                    const dist = player.group.position.distanceTo(t.group.position);
+                    if (dist < bestD) { bestD = dist; nearest = t; }
+                }
+            });
+            if (nearest) {
+                const dx = nearest.x - player.group.position.x;
+                const dz = nearest.z - player.group.position.z;
+                const dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'ทิศตะวันออก (เมืองใหญ่)' : 'ทิศตะวันตก (ป่า)') : (dz > 0 ? 'ทิศใต้ (ถ้ำ)' : 'ทิศเหนือ (ทะเลสาบ)');
+                showToast(`บ๊อก! ได้กลิ่น "${nearest.name}" ห่างไป ${Math.round(bestD)} ม. ทาง${dir}`);
+            } else {
+                showToast('บ๊อก! เก็บของเล่นครบแล้ว กลับไปนอนที่ที่นอน Harmon กัน!');
+            }
+        }
+
+        function jump() {
+            if (isGrounded && gameStarted && !gameEnded) {
+                sfx.init();
+                velY = 0.28;
+                isGrounded = false;
+                sfx.playJump();
+            }
+        }
+
+        window.addEventListener('keydown', e => {
+            const k = e.key.toLowerCase();
+            keys[k] = true;
+            if (k === ' ' || k === 'spacebar') jump();
+            if (k === 'b' && gameStarted && !gameEnded) triggerBark();
+            if (k === 'e' && gameStarted && !gameEnded) tryContextAction();
+        });
+        window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+        // Camera drag rotation
+        canvas.addEventListener('mousedown', e => { isDragging = true; lastX = e.clientX; lastY = e.clientY; });
+        window.addEventListener('mouseup', () => { isDragging = false; });
+        window.addEventListener('mousemove', e => {
+            if (!isDragging) return;
+            camYaw -= (e.clientX - lastX) * 0.006;
+            camPitch = Math.max(0.15, Math.min(1.05, camPitch + (e.clientY - lastY) * 0.005));
+            lastX = e.clientX; lastY = e.clientY;
+        });
+
+        // Mobile Joystick
+        const joyZone = document.getElementById('joystick-zone');
+        const joyKnob = document.getElementById('joystick-knob');
+        let joyActive = false;
+        function updateJoystick(clientX, clientY) {
+            const rect = joyZone.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            let dx = clientX - cx, dy = clientY - cy;
+            const maxR = 36;
+            const dist = Math.hypot(dx, dy);
+            if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+            joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+            joyX = dx / maxR;
+            joyY = dy / maxR;
+        }
+        joyZone.addEventListener('touchstart', e => { joyActive = true; updateJoystick(e.touches[0].clientX, e.touches[0].clientY); });
+        joyZone.addEventListener('touchmove', e => { if (joyActive) updateJoystick(e.touches[0].clientX, e.touches[0].clientY); });
+        joyZone.addEventListener('touchend', () => { joyActive = false; joyX = 0; joyY = 0; joyKnob.style.transform = ''; });
+
+        document.getElementById('btn-jump-m').addEventListener('touchstart', e => { e.preventDefault(); jump(); });
+        document.getElementById('btn-bark-m').addEventListener('touchstart', e => { e.preventDefault(); triggerBark(); });
+        document.getElementById('btn-run-m').addEventListener('touchstart', e => {
+            e.preventDefault();
+            mobileRun = !mobileRun;
+            e.currentTarget.classList.toggle('bg-amber-500/70', mobileRun);
+        });
+
+        // HUD buttons
+        document.getElementById('btn-cam').addEventListener('click', () => { camMode = (camMode + 1) % 3; });
+        document.getElementById('btn-bgm').addEventListener('click', e => {
+            sfx.init();
+            const on = sfx.toggleBGM();
+            e.currentTarget.textContent = on ? '🎵' : '🚫';
+            e.currentTarget.classList.toggle('opacity-50', !on);
+        });
+        document.getElementById('btn-sound').addEventListener('click', e => {
+            sfx.init();
+            const on = sfx.toggleSFX();
+            e.currentTarget.textContent = on ? '🔊' : '🔇';
+            e.currentTarget.classList.toggle('opacity-50', !on);
+        });
+        document.getElementById('context-prompt').addEventListener('click', tryContextAction);
+
+        document.getElementById('btn-start').addEventListener('click', () => {
+            sfx.init();
+            sfx.startBGM();
+            gameStarted = true;
+            startTime = performance.now();
+            document.getElementById('start-overlay').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            showToast('ยินดีต้อนรับสู่ Harlife! ออกตามหาของเล่น 5 ชิ้นกันเถอะ 🐾');
+        });
+
+        // Context interaction
+        let activeAction = null;
+        function tryContextAction() {
+            if (activeAction === 'sleep') triggerEnding();
+        }
+
+        function triggerEnding() {
+            gameEnded = true;
+            sfx.stopBGM();
+            sfx.playSleep();
+            const sec = Math.floor((performance.now() - startTime) / 1000);
+            const m = Math.floor(sec / 60), s = String(sec % 60).padStart(2, '0');
+            document.getElementById('end-time').textContent = `${m}:${s}`;
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('end-overlay').classList.remove('hidden');
+
+            // Arrange all 4 beagles sleeping peacefully on the dog bed
+            const spots = [[-1.1, 0.5], [1.1, 0.5], [-0.9, -1.0], [0.9, -1.0]];
+            [player, ...friends.map(f => f.dog)].forEach((dog, i) => {
+                dog.group.position.set(bedPos.x + spots[i][0], 0.1, bedPos.z + spots[i][1]);
+                dog.group.rotation.y = Math.PI * (i % 2 === 0 ? 0.3 : -0.4);
+                dog.headGroup.rotation.x = 0.35;
+                dog.legs.forEach(l => l.rotation.x = Math.PI / 2.2);
+            });
+        }
+
+        // ============================================================
+        // 9. MINIMAP RENDERER
+        // ============================================================
+        const mmCanvas = document.getElementById('minimap');
+        const mmCtx = mmCanvas.getContext('2d');
+        function drawMinimap() {
+            const w = mmCanvas.width, h = mmCanvas.height;
+            mmCtx.clearRect(0, 0, w, h);
+            mmCtx.fillStyle = 'rgba(15,23,42,0.75)';
+            mmCtx.fillRect(0, 0, w, h);
+            const toMM = (wx, wz) => [w / 2 + wx * 0.48, h / 2 + wz * 0.48];
+
+            ZONES.forEach(z => {
+                const [mx, my] = toMM(z.cx, z.cz);
+                mmCtx.fillStyle = '#' + z.ground.toString(16).padStart(6, '0');
+                mmCtx.globalAlpha = 0.55;
+                mmCtx.beginPath();
+                mmCtx.arc(mx, my, z.r * 0.42, 0, Math.PI * 2);
+                mmCtx.fill();
+            });
+            mmCtx.globalAlpha = 1;
+
+            // Bed
+            const [bx, by] = toMM(bedPos.x, bedPos.z);
+            mmCtx.fillStyle = '#ea580c';
+            mmCtx.beginPath();
+            mmCtx.arc(bx, by, 4, 0, Math.PI * 2);
+            mmCtx.fill();
+
+            // Uncollected toys
+            toys.forEach(t => {
+                if (!t.collected) {
+                    const [tx, ty] = toMM(t.x, t.z);
+                    mmCtx.fillStyle = '#fde047';
+                    mmCtx.beginPath();
+                    mmCtx.arc(tx, ty, 3, 0, Math.PI * 2);
+                    mmCtx.fill();
+                }
+            });
+
+            // Unrecruited friends
+            friends.forEach(f => {
+                if (!f.joined) {
+                    const [fx, fy] = toMM(f.dog.group.position.x, f.dog.group.position.z);
+                    mmCtx.fillStyle = '#38bdf8';
+                    mmCtx.beginPath();
+                    mmCtx.arc(fx, fy, 3.2, 0, Math.PI * 2);
+                    mmCtx.fill();
+                }
+            });
+
+            // Player
+            const [px, py] = toMM(player.group.position.x, player.group.position.z);
+            mmCtx.fillStyle = '#ffffff';
+            mmCtx.beginPath();
+            mmCtx.arc(px, py, 4.2, 0, Math.PI * 2);
+            mmCtx.fill();
+        }
+
+        // ============================================================
+        // 10. ANIMATION LOOP (Starts immediately on load!)
+        // ============================================================
+        function animateDog(dog, isMoving, speed, elapsed) {
+            if (isMoving) {
+                const freq = speed > 0.25 ? 16 : 10;
+                const amp = speed > 0.25 ? 0.65 : 0.45;
+                dog.legs[0].rotation.x = Math.sin(elapsed * freq) * amp;
+                dog.legs[3].rotation.x = Math.sin(elapsed * freq) * amp;
+                dog.legs[1].rotation.x = -Math.sin(elapsed * freq) * amp;
+                dog.legs[2].rotation.x = -Math.sin(elapsed * freq) * amp;
+                dog.tailPivot.rotation.z = Math.sin(elapsed * 18) * 0.45;
+                dog.earL.rotation.z = -0.22 + Math.sin(elapsed * freq) * 0.14;
+                dog.earR.rotation.z = 0.22 - Math.sin(elapsed * freq) * 0.14;
+            } else {
+                dog.legs.forEach(l => l.rotation.x *= 0.85);
+                dog.tailPivot.rotation.z = Math.sin(elapsed * 6) * 0.25;
+                dog.earL.rotation.z = -0.22;
+                dog.earR.rotation.z = 0.22;
+            }
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        const clock = new THREE.Clock();
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const elapsed = clock.elapsedTime;
+
+            // Animate toys floating
+            toys.forEach((t, i) => {
+                if (!t.collected) {
+                    t.group.position.y = 1.1 + Math.sin(elapsed * 3 + i) * 0.22;
+                    t.mesh.rotation.y += dt * 1.4;
+                }
+            });
+
+            // Bark ring animation
+            if (barkTimer > 0) {
+                barkTimer = Math.max(0, barkTimer - dt * 1.1);
+                const s = 1 + (1 - barkTimer) * 18;
+                barkRing.scale.setScalar(s);
+                barkRing.material.opacity = barkTimer * 0.7;
+            }
+
+            if (!gameStarted) {
+                // Cinematic sunny village orbit camera behind Start Overlay
+                const a = elapsed * 0.18;
+                camera.position.set(Math.sin(a) * 26, 12, Math.cos(a) * 26 + 4);
+                camera.lookAt(0, 1.5, 4);
+                animateDog(player, false, 0, elapsed);
+                renderer.render(scene, camera);
+                return;
+            }
+
+            if (gameEnded) {
+                const a = elapsed * 0.35;
+                camera.position.set(bedPos.x + Math.sin(a) * 10, 6.5, bedPos.z + Math.cos(a) * 10);
+                camera.lookAt(bedPos.x, 0.8, bedPos.z);
+                renderer.render(scene, camera);
+                return;
+            }
+
+            // Player movement
+            let ix = joyX, iz = joyY;
+            if (keys['w'] || keys['arrowup']) iz -= 1;
+            if (keys['s'] || keys['arrowdown']) iz += 1;
+            if (keys['a'] || keys['arrowleft']) ix -= 1;
+            if (keys['d'] || keys['arrowright']) ix += 1;
+
+            const isMoving = Math.hypot(ix, iz) > 0.08;
+            const isRunning = !!(keys['shift'] || mobileRun);
+            const speed = isRunning ? 0.34 : 0.19;
+
+            if (isMoving) {
+                const len = Math.hypot(ix, iz);
+                ix /= len; iz /= len;
+                const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
+                const wx = ix * cos + iz * sin;
+                const wz = -ix * sin + iz * cos;
+                player.group.position.x = Math.max(-128, Math.min(128, player.group.position.x + wx * speed * (dt * 60)));
+                player.group.position.z = Math.max(-128, Math.min(128, player.group.position.z + wz * speed * (dt * 60)));
+                const targetRot = Math.atan2(wx, wz);
+                player.group.rotation.y = targetRot;
+
+                stepTimer += dt;
+                if (isGrounded && stepTimer > (isRunning ? 0.19 : 0.34)) {
+                    sfx.playStep(isRunning, currentZoneId);
+                    stepTimer = 0;
+                }
+            }
+
+            // Gravity & Jump
+            if (!isGrounded) {
+                player.group.position.y += velY * (dt * 60);
+                velY -= 0.015 * (dt * 60);
+                if (player.group.position.y <= 0) {
+                    player.group.position.y = 0;
+                    isGrounded = true;
+                    velY = 0;
+                    sfx.playLand();
+                }
+            }
+            animateDog(player, isMoving, isMoving ? speed : 0, elapsed);
+
+            // Follow AI for recruited friends
+            let leaderPos = player.group.position;
+            friends.forEach(f => {
+                if (!f.joined) {
+                    animateDog(f.dog, false, 0, elapsed);
+                    if (player.group.position.distanceTo(f.dog.group.position) < 4.5) {
+                        f.joined = true;
+                        joinedList.push(f.name);
+                        updatePackUI();
+                        sfx.playFriendJoin();
+                        showToast(`เย้! ${f.name} เข้าร่วมการผจญภัยกับคุณแล้ว! 🐶`);
+                    }
+                } else {
+                    const dist = f.dog.group.position.distanceTo(leaderPos);
+                    if (dist > 3.2) {
+                        const dir = new THREE.Vector3().subVectors(leaderPos, f.dog.group.position).normalize();
+                        f.dog.group.position.addScaledVector(dir, Math.min(dist - 3.0, 0.24 * (dt * 60)));
+                        f.dog.group.rotation.y = Math.atan2(dir.x, dir.z);
+                        animateDog(f.dog, true, 0.24, elapsed);
+                    } else {
+                        animateDog(f.dog, false, 0, elapsed);
+                    }
+                    leaderPos = f.dog.group.position;
+                }
+            });
+
+            // Toy collection
+            toys.forEach(t => {
+                if (!t.collected && player.group.position.distanceTo(t.group.position) < 3.0) {
+                    t.collected = true;
+                    t.group.visible = false;
+                    collectedCount++;
+                    document.getElementById('toy-count').textContent = collectedCount;
+                    sfx.playToyCollect();
+                    if (collectedCount === 5) {
+                        showToast('เก็บของเล่นครบ 5 ชิ้นแล้ว! กลับมานอนที่ที่นอน Harmon ในหมู่บ้านกัน 💤');
+                    } else {
+                        showToast(`เก็บ "${t.name}" ได้แล้ว! (${collectedCount}/5)`);
+                    }
+                }
+            });
+
+            // Zone detection & atmosphere
+            let nearestZone = ZONES[0], minZD = Infinity;
+            ZONES.forEach(z => {
+                const zd = Math.hypot(player.group.position.x - z.cx, player.group.position.z - z.cz);
+                if (zd < minZD) { minZD = zd; nearestZone = z; }
+            });
+            if (nearestZone.id !== currentZoneId) {
+                currentZoneId = nearestZone.id;
+                document.getElementById('zone-name').textContent = nearestZone.name;
+                document.getElementById('zone-icon').textContent = nearestZone.icon;
+                scene.fog.color.setHex(nearestZone.fog);
+                scene.background.setHex(nearestZone.fog);
+            }
+
+            // Bed ending prompt
+            const promptEl = document.getElementById('context-prompt');
+            if (collectedCount >= 5 && player.group.position.distanceTo(bedPos) < 5.5) {
+                activeAction = 'sleep';
+                promptEl.textContent = 'กด E หรือแตะเพื่อกลับมานอนที่นอน 💤';
+                promptEl.classList.remove('hidden');
+            } else {
+                activeAction = null;
+                promptEl.classList.add('hidden');
+            }
+
+            // Camera follow
+            const camDist = camMode === 0 ? 11.5 : camMode === 1 ? 18 : 7;
+            const targetCamPos = new THREE.Vector3(
+                player.group.position.x + Math.sin(camYaw) * camDist * Math.cos(camPitch),
+                player.group.position.y + 2.2 + Math.sin(camPitch) * camDist,
+                player.group.position.z + Math.cos(camYaw) * camDist * Math.cos(camPitch)
+            );
+            camera.position.lerp(targetCamPos, 0.12);
+            camera.lookAt(player.group.position.x, player.group.position.y + 1.5, player.group.position.z);
+
+            drawMinimap();
+            renderer.render(scene, camera);
+        }
+
+        // Render first frame & begin loop immediately
+        animate();
+    </script>
+</body>
+</html>
